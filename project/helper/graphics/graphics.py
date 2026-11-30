@@ -47,10 +47,7 @@ class Graphics:
         reconstructed_mix = 0.5 * reconstructed_source1 + 0.5 * reconstructed_source2
         reconstructed_error =  reconstructed_mix - mixed_input 
         
-        # Calcular escala global para reconstructed_error
-        error_vmin = float(tf.reduce_min(reconstructed_error).numpy())
-        error_vmax = float(tf.reduce_max(reconstructed_error).numpy())
-        error_norm = Normalize(vmin=error_vmin, vmax=error_vmax)
+        error_norm = Normalize(vmin=-1, vmax=1)
 
         images = [
             mixed_input,
@@ -175,9 +172,8 @@ class Graphics:
                             transform=ax.transAxes,
                         )
 
-        error_ticks = np.unique(np.linspace(error_vmin, error_vmax, 3))
         color_ax = fig.add_subplot(gs[grid_row_map[error_row], -1])
-        error_bar = fig.colorbar(error_image, cax=color_ax, ticks=error_ticks, format="%.3g")
+        error_bar = fig.colorbar(error_image, cax=color_ax, ticks=[-1, 0, 1], format="%.3g")
         error_bar.ax.tick_params(labelsize=8)
 
         # Construir título automáticamente si se proporciona dataset

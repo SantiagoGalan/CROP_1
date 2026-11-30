@@ -163,6 +163,36 @@ class CropBaseModel(ABC):
         
         return average_image
 
+    def _new_debug_stages(self):
+        if self.model_params.get("debug"):
+            return [], []
+        return None, None
+
+    @staticmethod
+    def _record_debug_stages(debug_stages, *stages):
+        if debug_stages is not None:
+            debug_stages.extend(stages)
+
+    def _record_filter_debug(self, debug_stages, other, residual, decoded, mask, estimate):
+        self._record_debug_stages(
+            debug_stages,
+            ("Otra fuente\n(entrada al filtro)", other),
+            ("Residual\n(entrada al autoencoder)", residual),
+            ("Salida del autoencoder", decoded),
+            ("Máscara", mask),
+            ("Estimación\n(después de la máscara)", estimate),
+        )
+
+    def _show_debug_stages(self, source1_stages, source2_stages):
+        if source1_stages is not None:
+            self.graphicator.crop2_debug_plot(
+                source1_stages + source2_stages,
+                title=f"{type(self).__name__} | Mezcla 1 | Iteración {self.iteration + 1}",
+            )
+
+    def _finalize_estimates(self):
+        """Apply any model-specific adjustment after the separation iterations."""
+
     def _compute_all_metrics(self, gt1, gt2, lbl1, lbl2):
 
         bpsnr_mean_est, bpsnr_std_est = self.metrics_cal.batched_psnr(
@@ -259,7 +289,7 @@ class CropBaseModel(ABC):
         data_save_path also records all iteration curves without requiring plots.
         Non-finite numbers are encoded as {"__float__": "inf"/"-inf"/"nan"}.
         debug displays intermediate images of the first mixture at each
-        iteration for Crop2 and ACrop2.
+        iteration.
         """
 
         # -------------------- params --------------------
@@ -331,6 +361,9 @@ class CropBaseModel(ABC):
                 if self.should_stop_iterations():
                     break
             curves = None
+
+        if iterations > 0:
+            self._finalize_estimates()
 
         # -------------------- predicciones finales --------------------
         # Evaluar las imagenes finales: filter puede devolver la prediccion

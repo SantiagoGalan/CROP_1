@@ -46,7 +46,7 @@ class Crop5(CropBaseModel):
         self.distance2 = None
         return super().mix(source1_gt, source2_gt, mix_params)
 
-    def filter(self, other, mixed_input, alpha, bias, slope, delta, *, weight):
+    def filter(self, other, mixed_input, alpha, bias, slope, delta, *, weight, debug_stages=None):
         residual = tf.clip_by_value((mixed_input - weight * other) / weight, 0, 1)
         condition = self.predictor(residual, training=False)
         encoded = self.cvae.encoder([residual, condition], training=False)
@@ -58,20 +58,27 @@ class Crop5(CropBaseModel):
         #estimate = estimate - (estimate - decoded) * delta
         #estimate = tf.clip_by_value(estimate, 0, 1)
         distance = tf.abs(estimate - decoded)
+        self._record_filter_debug(debug_stages, other, residual, decoded, mask, estimate)
         return estimate, mask, condition, distance
 
     def decode(self):
         p = self.model_params
         a = p["alpha_mix"]
         mixed = tf.convert_to_tensor(self.mixed_input)
+        debug1, debug2 = self._new_debug_stages()
 
         self.source1_estimation, self.mask1, self.predictions1, self.distance1 = self.filter(
-            self.source2_estimation, mixed, p["alpha_2"], p["bias"], p["slope"], p["delta"], weight=a
+            self.source2_estimation, mixed, p["alpha_2"], p["bias"], p["slope"], p["delta"],
+            weight=a, debug_stages=debug1,
         )
 
         self.source2_estimation, self.mask2, self.predictions2, self.distance2 = self.filter(
-            self.source1_estimation, mixed, p["alpha_1"], p["bias"], p["slope"], p["delta"], weight=a
+            self.source1_estimation, mixed, p["alpha_1"], p["bias"], p["slope"], p["delta"],
+            weight=a, debug_stages=debug2,
         )
         self.enforce_mixture()
         p["alpha_2"] *= p["beta"]
         p["alpha_1"] *= p["beta"]
+        self._record_debug_stages(debug1, ("Estimación después de la proyección", self.source1_estimation))
+        self._record_debug_stages(debug2, ("Estimación después de la proyección", self.source2_estimation))
+        self._show_debug_stages(debug1, debug2)

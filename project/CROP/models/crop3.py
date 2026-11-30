@@ -10,11 +10,12 @@ import tensorflow as tf
 
 class Crop3(CropBaseModel):
 
-    def filter(self, filter_1 ,mixed_input, alpha, bias, slope,delta):
+    def filter(self, filter_1, mixed_input, alpha, bias, slope, delta, *, debug_stages=None):
 
         x_mix_filter_1 =  2 * mixed_input - filter_1
 
         x_mix_filter_1 = tf.clip_by_value(x_mix_filter_1, 0, 1)
+        residual = x_mix_filter_1
       
         condition_encoder = self.predictor(x_mix_filter_1,  training=False)
         encoded_imgs = self.cvae.encoder(
@@ -37,7 +38,9 @@ class Crop3(CropBaseModel):
 
         x_mix_filter_1 = tf.clip_by_value(x_mix_filter_1, 0, 1) 
 
+        self._record_filter_debug(debug_stages, filter_1, residual, cvae_output, mask_source1, x_mix_filter_1)
         x_mix_filter_1 = x_mix_filter_1 -(x_mix_filter_1-cvae_output)*delta
+        self._record_debug_stages(debug_stages, ("Estimación después de delta", x_mix_filter_1))
 
         return x_mix_filter_1, mask_source1, condition_encoder
 
@@ -52,8 +55,11 @@ class Crop3(CropBaseModel):
         gamma = self.model_params["gamma"]
         delta = self.model_params["delta"]
         j = self.iteration
+        debug1, debug2 = self._new_debug_stages()
         reconstructed_source1, mask_source1, predictions_1 = (
-            self.filter(self.source2_estimation,self.mixed_input, alpha_2, bias, slope,delta)
+            self.filter(
+                self.source2_estimation, self.mixed_input, alpha_2, bias, slope, delta, debug_stages=debug1
+            )
         )
 
         self.source1_estimation = reconstructed_source1
@@ -68,7 +74,9 @@ class Crop3(CropBaseModel):
 
         self.source1_estimation = tf.clip_by_value(self.source1_estimation, 0, 1)
         reconstructed_source2, mask_source2, predictions_2 = (
-            self.filter(self.source1_estimation ,self.mixed_input, alpha_1, bias, slope,delta)
+            self.filter(
+                self.source1_estimation, self.mixed_input, alpha_1, bias, slope, delta, debug_stages=debug2
+            )
         )
 
         self.source2_estimation = reconstructed_source2
@@ -85,3 +93,6 @@ class Crop3(CropBaseModel):
 
 
         self.source2_estimation = tf.clip_by_value(self.source2_estimation, 0, 1)
+        self._record_debug_stages(debug1, ("Estimación después de gamma", self.source1_estimation))
+        self._record_debug_stages(debug2, ("Estimación después de gamma", self.source2_estimation))
+        self._show_debug_stages(debug1, debug2)
