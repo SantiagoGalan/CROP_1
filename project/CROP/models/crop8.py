@@ -1,4 +1,4 @@
-"""CROP con correcciones gamma y delta y proyección por distancia al CVAE."""
+"""CROP con correcciones delta y gamma y proyección por distancia al CVAE."""
 
 import tensorflow as tf
 
@@ -25,21 +25,20 @@ class Crop8(CropBaseModel):
         decoded = self.cvae.decoder([z, condition], training=False)
         mask = tf.sigmoid((decoded - bias) * slope)
         masked_mix = mixed_input * mask
-        estimate = tf.where(mixed_input > 0.5, masked_mix, 2 * masked_mix)
+        single_mask_pixels = mixed_input > 0.5
+        estimate = tf.where(single_mask_pixels, masked_mix, 2 * masked_mix)
         self._record_filter_debug(debug_stages, other, residual, decoded, mask, estimate)
 
-        mix_error = (estimate + other) / 2 - mixed_input
-        estimate = estimate - self.model_params["gamma"] * mix_error
-        after_gamma = estimate
-
-        remaining_error = (estimate + other) / 2 - mixed_input
         delta = self.model_params["delta"]
-        corrected = estimate + delta * (decoded - estimate)
-        estimate = tf.where(remaining_error > 0.01, corrected, estimate)
+        after_delta = tf.where(single_mask_pixels, estimate + delta * (decoded - estimate), estimate)
+
+        mix_error = (after_delta + other) / 2 - mixed_input
+        gamma = self.model_params["gamma"]
+        estimate = tf.where(single_mask_pixels, after_delta - gamma * mix_error, after_delta)
         self._record_debug_stages(
             debug_stages,
-            ("Estimación después de gamma", after_gamma),
-            ("Estimación después de delta", estimate),
+            ("Estimación después de delta", after_delta),
+            ("Estimación después de gamma", estimate),
         )
 
         return estimate, mask, condition, decoded
