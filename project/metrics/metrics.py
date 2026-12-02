@@ -83,11 +83,14 @@ class Metrics():
         return psnr
 
     @classmethod
-    def batched_psnr(cls,gt1, gt2, gen1, gen2):
-
+    def psnr_pairings(cls, gt1, gt2, gen1, gen2):
         batched_psnr_12 = 0.5 * cls.psnr_grayscale(gt1, gen1) + 0.5 * cls.psnr_grayscale(gt2, gen2)
         batched_psnr_21 = 0.5 * cls.psnr_grayscale(gt1, gen2) + 0.5 * cls.psnr_grayscale(gt2, gen1)
+        return batched_psnr_12, batched_psnr_21
 
+    @classmethod
+    def batched_psnr(cls,gt1, gt2, gen1, gen2):
+        batched_psnr_12, batched_psnr_21 = cls.psnr_pairings(gt1, gt2, gen1, gen2)
         bpsnr_max = tf.math.maximum(batched_psnr_12, batched_psnr_21)
 
         bpsnr_mean = tf.reduce_mean(bpsnr_max, axis=None, keepdims=False)

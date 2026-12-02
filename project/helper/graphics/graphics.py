@@ -1,5 +1,9 @@
+from collections import Counter
+
 import matplotlib.pyplot as plt
+from matplotlib import patheffects
 from matplotlib.colors import Normalize
+from matplotlib.patches import Rectangle
 import numpy as np
 import tensorflow as tf
 
@@ -7,7 +11,7 @@ import tensorflow as tf
 class Graphics:
 
     @staticmethod
-    def crop2_debug_plot(stages, *, title):
+    def crop2_debug_plot(stages, *, title, pixel=None):
         columns = len(stages) // 2
         fig, axes = plt.subplots(2, columns, figsize=(18, 7), constrained_layout=True)
         fig.suptitle(title)
@@ -17,7 +21,69 @@ class Graphics:
                 label = f"Filtro {source} · Fuente {source}\n{label}"
             ax.set_title(label)
             ax.imshow(np.asarray(values[0]).reshape(28, 28), cmap="gray", vmin=0, vmax=1)
+            if pixel is not None:
+                row, column = pixel
+                ax.add_patch(Rectangle(
+                    (column - 0.5, row - 0.5), 1, 1,
+                    fill=False, edgecolor="#39e7ff", linewidth=1.1,
+                    path_effects=[patheffects.withStroke(linewidth=2.2, foreground="black")],
+                ))
             ax.set_axis_off()
+        plt.show()
+        plt.close(fig)
+
+    @staticmethod
+    def crop8_debug_trajectory(
+        stages, *, mixed, decoded, target, limits, pixel, source_classes, estimation_order, title
+    ):
+        fig, ax = plt.subplots(figsize=(11, 5.5))
+        fig.subplots_adjust(left=0.09, right=0.62, top=0.83, bottom=0.13)
+        # Incluye todo el lienzo cuando Jupyter recorta la figura con bbox_inches="tight".
+        fig.add_artist(Rectangle((0, 0), 1, 1, transform=fig.transFigure, fill=False, linewidth=0))
+        fig.suptitle(
+            f"{title}\nPíxel central {pixel} · Valor de la mezcla {mixed:.5f}"
+        )
+        points = [(x, y) for _, x, y in stages]
+        ax.plot(*zip(*points), color="0.55", linewidth=1, zorder=1)
+        for start, end in zip(points, points[1:]):
+            if start != end:
+                ax.annotate(
+                    "", xy=end, xytext=start,
+                    arrowprops={"arrowstyle": "->", "color": "0.45", "shrinkA": 0, "shrinkB": 0},
+                    zorder=2,
+                )
+
+        overlaps = Counter(points)
+        for step, (label, x, y) in enumerate(stages, start=1):
+            diameter = 11 + 3 * (overlaps[x, y] - 1)
+            overlaps[x, y] -= 1
+            ax.scatter(
+                x, y, s=diameter**2, facecolors="none", edgecolors=f"C{step - 1}", zorder=3,
+                label=f"{step}. {label} ({x:.5f}, {y:.5f})",
+            )
+
+        decoded1, decoded2 = decoded
+        ax.scatter(
+            decoded1, decoded2, color="0.25", marker="x", zorder=4,
+            label=f"Salida del CVAE ({decoded1:.5f}, {decoded2:.5f})",
+        )
+        target1, target2 = target
+        ax.scatter(
+            target1, target2, color="black", marker="*", s=75, zorder=5,
+            label=f"Objetivo real ({target1:.5f}, {target2:.5f})",
+        )
+        ax.axline(
+            target, slope=-1, linestyle="--", color="0.45", linewidth=1,
+            label="Recta del objetivo (pendiente −1)",
+        )
+        axis_labels = [
+            f"Fuente real {source} · Estimación {estimation}\nReal: {real} · Predicha: {predicted}"
+            for source, (estimation, (real, predicted)) in enumerate(zip(estimation_order, source_classes), start=1)
+        ]
+        ax.set(xlabel=axis_labels[0], ylabel=axis_labels[1], aspect="equal", xlim=limits, ylim=limits)
+        ax.grid(alpha=0.25)
+        ax.set_axisbelow(True)
+        ax.legend(loc="center left", bbox_to_anchor=(1.02, 0.5))
         plt.show()
         plt.close(fig)
 

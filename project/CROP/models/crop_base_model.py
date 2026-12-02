@@ -160,8 +160,17 @@ class CropBaseModel(ABC):
         self.mask2 = (average_image)
         self.source1_estimation = (average_image)
         self.source2_estimation = (average_image)
+        self._debug_source_labels = (None, None)
+        self._debug_class_names = None
         
         return average_image
+
+    def _set_debug_labels(self, source1_labels, source2_labels, class_names=None):
+        if self.model_params.get("debug"):
+            self._debug_source_labels = tuple(
+                labels[0] if labels is not None else None for labels in (source1_labels, source2_labels)
+            )
+            self._debug_class_names = class_names
 
     def _new_debug_stages(self):
         if self.model_params.get("debug"):
@@ -183,11 +192,12 @@ class CropBaseModel(ABC):
             ("Estimación\n(después de la máscara)", estimate),
         )
 
-    def _show_debug_stages(self, source1_stages, source2_stages):
+    def _show_debug_stages(self, source1_stages, source2_stages, **plot_options):
         if source1_stages is not None:
             self.graphicator.crop2_debug_plot(
                 source1_stages + source2_stages,
                 title=f"{type(self).__name__} | Mezcla 1 | Iteración {self.iteration + 1}",
+                **plot_options,
             )
 
     def _finalize_estimates(self):
@@ -308,6 +318,7 @@ class CropBaseModel(ABC):
 
         # -------------------- mix --------------------
         self.mix(source1_gt, source2_gt, self.model_params)
+        self._set_debug_labels(source1_labels, source2_labels, labels)
 
         # -------------------- flags --------------------
         curves_requested = (
@@ -607,6 +618,7 @@ class CropBaseModel(ABC):
     ):
         self.model_params = {**self.default_params.copy(), **(params or {})}
         self.mix(source1_gt, source2_gt, self.model_params)
+        self._set_debug_labels(source1_cond, source2_cond)
 
         curves = self._collect_iteration_curves(
             source1_gt=source1_gt,

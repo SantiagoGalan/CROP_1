@@ -1,5 +1,6 @@
 """CROP con correcciones delta y gamma y proyección por distancia al CVAE."""
 
+import numpy as np
 import tensorflow as tf
 
 from project.CROP.models.crop_base_model import CropBaseModel
@@ -7,6 +8,8 @@ from project.custom_layers.sampling import Sampling
 
 
 class Crop8(CropBaseModel):
+    _DEBUG_PIXEL = (14, 14)
+
     def __init__(self, *args, **kwargs):
         super().__init__(*args, **kwargs)
         self.default_params["gamma"] = 1.5
@@ -15,7 +18,17 @@ class Crop8(CropBaseModel):
     def mix(self, source1_gt, source2_gt, mix_params):
         if mix_params["alpha_mix"] != 0.5:
             raise ValueError("Crop8 requiere alpha_mix = 0.5")
+        sources = (source1_gt, source2_gt)
+        self._debug_originals = None
+        if all(source[:1].size == 28 * 28 for source in sources):
+            self._debug_originals = tuple(
+                source[:1].astype(np.float32).reshape(1, -1) for source in sources
+            )
         return super().mix(source1_gt, source2_gt, mix_params)
+
+    @classmethod
+    def _central_value(cls, images):
+        return float(np.asarray(images[0]).reshape(28, 28)[cls._DEBUG_PIXEL])
 
     def filter(self, other, mixed_input, alpha, bias, slope, *, debug_stages=None):
         residual = tf.clip_by_value(2 * mixed_input - other, 0, 1)
@@ -47,6 +60,7 @@ class Crop8(CropBaseModel):
         p = self.model_params
         mixed = tf.convert_to_tensor(self.mixed_input)
         debug1, debug2 = self._new_debug_stages()
+        initial1, initial2 = self.source1_estimation, self.source2_estimation
 
         self.source1_estimation, self.mask1, self.predictions1, decoded1 = self.filter(
             self.source2_estimation, mixed, p["alpha_2"], p["bias"], p["slope"], debug_stages=debug1
@@ -57,7 +71,82 @@ class Crop8(CropBaseModel):
         self.enforce_mixture(decoded1, decoded2)
         self._record_debug_stages(debug1, ("Estimación después de la proyección", self.source1_estimation))
         self._record_debug_stages(debug2, ("Estimación después de la proyección", self.source2_estimation))
-        self._show_debug_stages(debug1, debug2)
+        self._show_debug_stages(debug1, debug2, pixel=self._DEBUG_PIXEL)
+        if debug1 is not None:
+            self._show_debug_trajectory(debug1, debug2, initial1, initial2, decoded1, decoded2)
+
+    def _show_debug_trajectory(self, debug1, debug2, initial1, initial2, decoded1, decoded2):
+        # Las últimas cuatro imágenes de cada filtro son las estimaciones sucesivas.
+        (_, masked1), (_, delta1), (_, gamma1), (_, projected1) = debug1[-4:]
+        (_, masked2), (_, delta2), (_, gamma2), (_, projected2) = debug2[-4:]
+        stages = [
+            ("Inicio", initial1, initial2),
+            ("Máscara · filtro 1", masked1, initial2),
+            ("Delta · filtro 1", delta1, initial2),
+            ("Gamma · filtro 1", gamma1, initial2),
+            ("Máscara · filtro 2", gamma1, masked2),
+            ("Delta · filtro 2", gamma1, delta2),
+            ("Gamma · filtro 2", gamma1, gamma2),
+            ("Proyección", projected1, projected2),
+        ]
+        mixed = self._central_value(self.mixed_input)
+        projected = (projected1, projected2)
+        # Fija el orden de los ejes usando las reconstrucciones tras la proyección.
+        first_estimates = tuple(tf.reshape(image[:1], (1, -1)) for image in projected)
+        direct, swapped = self.metrics_cal.psnr_pairings(*self._debug_originals, *first_estimates)
+        x, y = (1, 0) if swapped[0] > direct[0] else (0, 1)
+        central_stages = [
+            (label, self._central_value(pair[x]), self._central_value(pair[y]))
+            for label, *pair in stages
+        ]
+        decoded = (decoded1, decoded2)
+        self.graphicator.crop8_debug_trajectory(
+            central_stages,
+            mixed=mixed,
+            decoded=(self._central_value(decoded[x]), self._central_value(decoded[y])),
+            target=tuple(self._central_value(source) for source in self._debug_originals),
+            limits=self._debug_trajectory_limits(mixed),
+            pixel=self._DEBUG_PIXEL,
+            source_classes=self._debug_source_classes(projected[x], projected[y]),
+            estimation_order=(x + 1, y + 1),
+            title=f"{type(self).__name__} | Mezcla 1 | Iteración {self.iteration + 1}",
+        )
+
+    def _debug_source_classes(self, projected1, projected2):
+        def class_name(label):
+            if label is None:
+                return "sin dato"
+            values = np.asarray(label)
+            index = int(values.item()) if values.size == 1 else int(values.argmax())
+            return str(index) if self._debug_class_names is None else str(self._debug_class_names[index])
+
+        classes = []
+        for real, estimate in zip(self._debug_source_labels, (projected1, projected2)):
+            scores = self.predictor(estimate[:1], training=False)[0]
+            classes.append((class_name(real), class_name(np.asarray(scores).argmax())))
+        return classes
+
+    def _debug_trajectory_limits(self, mixed):
+        if mixed <= 0.5:
+            return -0.05, 1.05
+
+        delta = float(self.model_params["delta"])
+        gamma = float(self.model_params["gamma"])
+        # Intervalos para máscara ∈ [0, mezcla] y salida del CVAE ∈ [0, 1].
+        masked_term = (1 - delta) * mixed
+        after_delta = (min(0, masked_term) + min(0, delta), max(0, masked_term) + max(0, delta))
+        delta_term = sorted((1 - gamma / 2) * value for value in after_delta)
+
+        def gamma_bounds(other_bounds):
+            other_term = sorted(-gamma / 2 * value for value in other_bounds)
+            return tuple(gamma * mixed + d + other for d, other in zip(delta_term, other_term))
+
+        after_gamma1 = gamma_bounds((0, 1))
+        after_gamma2 = gamma_bounds(after_gamma1)
+        values = (0, 1, *after_delta, *after_gamma1, *after_gamma2)
+        lower, upper = min(values), max(values)
+        margin = 0.05 * (upper - lower)
+        return lower - margin, upper + margin
 
     def enforce_mixture(self, decoded1, decoded2):
         a = self.model_params["alpha_mix"]
