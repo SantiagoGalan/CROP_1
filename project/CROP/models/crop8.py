@@ -8,8 +8,6 @@ from project.custom_layers.sampling import Sampling
 
 
 class Crop8(CropBaseModel):
-    _DEBUG_PIXEL = (14, 14)
-
     def __init__(self, *args, **kwargs):
         super().__init__(*args, **kwargs)
         self.default_params["gamma"] = 1.5
@@ -17,22 +15,23 @@ class Crop8(CropBaseModel):
 
     def mix(self, source1_gt, source2_gt, mix_params):
         if mix_params["alpha_mix"] != 0.5:
-            raise ValueError("Crop8 requiere alpha_mix = 0.5")
+            raise ValueError(f"{type(self).__name__} requiere alpha_mix = 0.5")
         sources = (source1_gt, source2_gt)
         self._debug_originals = None
         if all(source[:1].size == 28 * 28 for source in sources):
             self._debug_originals = tuple(
                 source[:1].astype(np.float32).reshape(1, -1) for source in sources
             )
+        self._debug_pixel = (14, 14)
         return super().mix(source1_gt, source2_gt, mix_params)
 
-    @classmethod
-    def _central_value(cls, images):
-        return float(np.asarray(images[0]).reshape(28, 28)[cls._DEBUG_PIXEL])
+    def _debug_pixel_value(self, images):
+        return float(np.asarray(images[0]).reshape(28, 28)[self._debug_pixel])
 
     def filter(self, other, mixed_input, alpha, bias, slope, *, debug_stages=None):
-        residual = tf.clip_by_value(2 * mixed_input - other, 0, 1)
-        condition = self.predictor(residual, training=False)
+        #residual = tf.clip_by_value(2 * mixed_input - other, 0, 1)
+        residual = 2 * mixed_input - other
+        condition = self.predictor(self._predictor_input(residual), training=False)
         encoded = self.cvae.encoder([residual, condition], training=False)
         z = Sampling()((encoded[0], encoded[1] + alpha))
         decoded = self.cvae.decoder([z, condition], training=False)
@@ -71,7 +70,7 @@ class Crop8(CropBaseModel):
         self.enforce_mixture(decoded1, decoded2)
         self._record_debug_stages(debug1, ("Estimación después de la proyección", self.source1_estimation))
         self._record_debug_stages(debug2, ("Estimación después de la proyección", self.source2_estimation))
-        self._show_debug_stages(debug1, debug2, pixel=self._DEBUG_PIXEL)
+        self._show_debug_stages(debug1, debug2, pixel=self._debug_pixel)
         if debug1 is not None:
             self._show_debug_trajectory(debug1, debug2, initial1, initial2, decoded1, decoded2)
 
@@ -89,24 +88,24 @@ class Crop8(CropBaseModel):
             ("Gamma · filtro 2", gamma1, gamma2),
             ("Proyección", projected1, projected2),
         ]
-        mixed = self._central_value(self.mixed_input)
+        mixed = self._debug_pixel_value(self.mixed_input)
         projected = (projected1, projected2)
         # Fija el orden de los ejes usando las reconstrucciones tras la proyección.
         first_estimates = tuple(tf.reshape(image[:1], (1, -1)) for image in projected)
         direct, swapped = self.metrics_cal.psnr_pairings(*self._debug_originals, *first_estimates)
         x, y = (1, 0) if swapped[0] > direct[0] else (0, 1)
-        central_stages = [
-            (label, self._central_value(pair[x]), self._central_value(pair[y]))
+        pixel_stages = [
+            (label, self._debug_pixel_value(pair[x]), self._debug_pixel_value(pair[y]))
             for label, *pair in stages
         ]
         decoded = (decoded1, decoded2)
         self.graphicator.crop8_debug_trajectory(
-            central_stages,
+            pixel_stages,
             mixed=mixed,
-            decoded=(self._central_value(decoded[x]), self._central_value(decoded[y])),
-            target=tuple(self._central_value(source) for source in self._debug_originals),
+            decoded=(self._debug_pixel_value(decoded[x]), self._debug_pixel_value(decoded[y])),
+            target=tuple(self._debug_pixel_value(source) for source in self._debug_originals),
             limits=self._debug_trajectory_limits(mixed),
-            pixel=self._DEBUG_PIXEL,
+            pixel=self._debug_pixel,
             source_classes=self._debug_source_classes(projected[x], projected[y]),
             estimation_order=(x + 1, y + 1),
             title=f"{type(self).__name__} | Mezcla 1 | Iteración {self.iteration + 1}",
@@ -122,7 +121,7 @@ class Crop8(CropBaseModel):
 
         classes = []
         for real, estimate in zip(self._debug_source_labels, (projected1, projected2)):
-            scores = self.predictor(estimate[:1], training=False)[0]
+            scores = self.predictor(self._predictor_input(estimate[:1]), training=False)[0]
             classes.append((class_name(real), class_name(np.asarray(scores).argmax())))
         return classes
 

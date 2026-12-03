@@ -122,6 +122,16 @@ class Metrics():
 
         return round(acc_at_least_one, 5), round(acc_both, 5)
 
+    @staticmethod
+    def class_detection_counts(gt1, gt2, p1, p2):
+        """Count mixtures containing each class and mixtures where it was detected."""
+        classes = np.arange(np.shape(gt1)[1])
+        true_classes = np.argmax([gt1, gt2], axis=-1)
+        predicted_classes = np.argmax([p1, p2], axis=-1)
+        present = np.any(true_classes[..., None] == classes, axis=0)
+        predicted = np.any(predicted_classes[..., None] == classes, axis=0)
+        return present.sum(axis=0), (present & predicted).sum(axis=0)
+
     @classmethod
     def best_predicctions(cls,gt1,gt2,source1_cond,
     source2_cond):

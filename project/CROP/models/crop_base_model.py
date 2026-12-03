@@ -1,3 +1,5 @@
+from operator import index
+
 import numpy as np
 from project.helper.save_data import resolve_unmix_save_path, save_unmix_data
 from project.helper.graphics.graphics import Graphics
@@ -203,6 +205,10 @@ class CropBaseModel(ABC):
     def _finalize_estimates(self):
         """Apply any model-specific adjustment after the separation iterations."""
 
+    def _predictor_input(self, images):
+        """Prepare images for the classifier."""
+        return images
+
     def _compute_all_metrics(self, gt1, gt2, lbl1, lbl2):
 
         bpsnr_mean_est, bpsnr_std_est = self.metrics_cal.batched_psnr(
@@ -293,19 +299,31 @@ class CropBaseModel(ABC):
     notebook_name=None,
     *,
     debug=False,
+    debug_pixel=None,
 ):
         """Run separation; optionally persist plotting data and run metadata as JSON.
 
         data_save_path also records all iteration curves without requiring plots.
         Non-finite numbers are encoded as {"__float__": "inf"/"-inf"/"nan"}.
         debug displays intermediate images of the first mixture at each
-        iteration.
+        iteration and a final summary of class detections across all mixtures.
+        In CROP8, debug_pixel selects the analyzed (row, column)
+        using zero-based indices. The default is (14, 14).
         """
 
         # -------------------- params --------------------
         self.model_params = {**self.default_params.copy(), **(params or {})}
         if debug:
             self.model_params["debug"] = True
+        pixel = None
+        if self.model_params.get("debug") and debug_pixel is not None:
+            try:
+                row, column = map(index, debug_pixel)
+            except (TypeError, ValueError) as exc:
+                raise ValueError("debug_pixel debe ser un par (fila, columna) de enteros") from exc
+            if not (0 <= row < 28 and 0 <= column < 28):
+                raise ValueError("Los índices de debug_pixel deben estar entre 0 y 27")
+            pixel = (row, column)
         initial_params = self.model_params.copy()
         data_save_path = resolve_unmix_save_path(
             data_save_path,
@@ -318,6 +336,8 @@ class CropBaseModel(ABC):
 
         # -------------------- mix --------------------
         self.mix(source1_gt, source2_gt, self.model_params)
+        if pixel is not None:
+            self._debug_pixel = pixel
         self._set_debug_labels(source1_labels, source2_labels, labels)
 
         # -------------------- flags --------------------
@@ -380,10 +400,10 @@ class CropBaseModel(ABC):
         # Evaluar las imagenes finales: filter puede devolver la prediccion
         # de la entrada del encoder, anterior a las correcciones de salida.
         self.predictions1 = self.predictor.predict(
-            self.source1_estimation, verbose=False
+            self._predictor_input(self.source1_estimation), verbose=False
         )
         self.predictions2 = self.predictor.predict(
-            self.source2_estimation, verbose=False
+            self._predictor_input(self.source2_estimation), verbose=False
         )
 
         # -------------------- métricas finales --------------------
@@ -514,6 +534,17 @@ class CropBaseModel(ABC):
             self._print_named_table(metrics)
             print("==================================================\n")
 
+        if self.model_params.get("debug"):
+            present, detected = self.metrics_cal.class_detection_counts(
+                source1_labels, source2_labels, self.predictions1, self.predictions2
+            )
+            class_names = labels if labels is not None else range(len(present))
+            print("\nDetección por clase en las mezclas")
+            print(f"{'Clase':<20} {'Presentes':>10} {'Detectadas':>11} {'%':>7}")
+            for name, total, correct in zip(class_names, present, detected):
+                rate = f"{correct / total:.1%}" if total else "—"
+                print(f"{str(name):<20} {total:>10} {correct:>11} {rate:>7}")
+
         # -------------------- reset --------------------
         self.model_params = self.default_params.copy()
 
@@ -553,8 +584,12 @@ class CropBaseModel(ABC):
             self.decode()
 
             if track_acc:
-                self.predictions1 = self.predictor.predict(self.source1_estimation, verbose=False)
-                self.predictions2 = self.predictor.predict(self.source2_estimation, verbose=False)
+                self.predictions1 = self.predictor.predict(
+                    self._predictor_input(self.source1_estimation), verbose=False
+                )
+                self.predictions2 = self.predictor.predict(
+                    self._predictor_input(self.source2_estimation), verbose=False
+                )
 
                 acc_at_least_one, acc_both = self.metrics_cal.accuracys(
                     gt1=source1_cond,

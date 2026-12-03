@@ -41,7 +41,7 @@ class Graphics:
         # Incluye todo el lienzo cuando Jupyter recorta la figura con bbox_inches="tight".
         fig.add_artist(Rectangle((0, 0), 1, 1, transform=fig.transFigure, fill=False, linewidth=0))
         fig.suptitle(
-            f"{title}\nPíxel central {pixel} · Valor de la mezcla {mixed:.5f}"
+            f"{title}\nPíxel {pixel} · Valor de la mezcla {mixed:.5f}"
         )
         points = [(x, y) for _, x, y in stages]
         ax.plot(*zip(*points), color="0.55", linewidth=1, zorder=1)
